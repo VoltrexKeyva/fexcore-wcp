@@ -36,6 +36,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: FEX-Emu/FEX
+          ref: FEX-2612.1
           submodules: recursive
           fetch-depth: 0
           path: src
@@ -132,24 +133,101 @@ jobs:
           echo "VERSION_NAME=${VERSION_NAME}" >> "$GITHUB_ENV"
           echo "COMMIT_HASH=${COMMIT_HASH}" >> "$GITHUB_ENV"
           echo "RELEASE_TAG=fex-nightly-${VERSION_NAME}" >> "$GITHUB_ENV"
-          echo "WCP_NAME=FEXCore-${VERSION_NAME}.wcp" >> "$GITHUB_ENV"
+          echo "WCP_NAME=FEXCore-${VERSION_NAME}-unix.wcp" >> "$GITHUB_ENV"
 
       - name: Build FEXCore
         if: env.SHOULD_BUILD == 'true'
         run: bash scripts/build-fexcore.sh src build-output
 
+      - name: Build Android Bionic UnixLibs
+        run: |
+          set -euo pipefail
+
+          test -f src/Source/Windows/UnixLib/FEXUnixLib.cpp
+
+          NDK_VER="r27c"
+
+          curl -L --fail --retry 3 \
+            "https://dl.google.com/android/repository/android-ndk-${NDK_VER}-linux.zip" \
+            -o "$RUNNER_TEMP/ndk.zip"
+
+          unzip -q "$RUNNER_TEMP/ndk.zip" -d "$RUNNER_TEMP"
+
+          NDK="$RUNNER_TEMP/android-ndk-${NDK_VER}"
+          API=28
+
+          CXX="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android${API}-clang++"
+          NDK_CC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android${API}-clang"
+
+          # Bionic does not implement shm_open/shm_unlink.
+          # Provide declarations for the FEX source.
+          cat > "$RUNNER_TEMP/bionic_shm_decl.h" <<'HDR'
+          #pragma once
+          #include <sys/types.h>
+          extern "C" {
+          int shm_open(const char* name, int oflag, mode_t mode);
+          int shm_unlink(const char* name);
+          }
+          HDR
+
+          # Provide ENOSYS stubs so Wine's RTLD_NOW loader
+          # does not reject the UnixLib due to undefined symbols.
+          cat > "$RUNNER_TEMP/fex_bionic_shm_stub.c" <<'STUB'
+          #include <errno.h>
+          int shm_open(const char* n, int o, unsigned m) {
+              (void)n; (void)o; (void)m;
+              errno = ENOSYS;
+              return -1;
+          }
+          int shm_unlink(const char* n) {
+              (void)n;
+              errno = ENOSYS;
+              return -1;
+          }
+          STUB
+
+          "$NDK_CC" -c -fPIC -O2 \
+            -o "$RUNNER_TEMP/fex_bionic_shm_stub.o" \
+            "$RUNNER_TEMP/fex_bionic_shm_stub.c"
+
+          mkdir -p unixlibs
+
+          CXXFLAGS=(
+            -shared
+            -fPIC
+            -O2
+            -std=c++17
+            -g3
+            -gdwarf-4
+            -fno-omit-frame-pointer
+            -fasynchronous-unwind-tables
+            -funwind-tables
+            -mtune=generic
+            -include "$RUNNER_TEMP/bionic_shm_decl.h"
+          )
+
+          for name in libwow64fex libarm64ecfex; do
+            "$CXX" "${CXXFLAGS[@]}" \
+              -o "unixlibs/${name}.so" \
+              src/Source/Windows/UnixLib/FEXUnixLib.cpp \
+              "$RUNNER_TEMP/fex_bionic_shm_stub.o"
+          done
+
+          chmod 0755 unixlibs/*.so
+
+          echo "Successfully built Android Bionic UnixLibs:"
+          ls -lh unixlibs/
+
       - name: Show ccache stats
         if: env.SHOULD_BUILD == 'true'
         run: ccache -s || true
 
-      - name: Package WCP
-        if: env.SHOULD_BUILD == 'true'
-        env:
-          LLVM_STRIP: /opt/llvm-mingw/bin/llvm-strip
+      - name: Package WCP (Unix)
         run: |
-          bash scripts/package-wcp.sh \
+          bash scripts/package-wcp-unix.sh \
             build-output/stage-ec \
             build-output/stage-wo \
+            unixlibs \
             "${VERSION_NAME}" \
             dist
 
@@ -161,6 +239,8 @@ jobs:
           grep -q '^system32/libarm64ecfex.dll$' /tmp/wcp-contents.txt
           grep -q '^system32/libwow64fex.dll$' /tmp/wcp-contents.txt
           tar -xOf "dist/${WCP_NAME}" profile.json | python3 -m json.tool >/dev/null
+          grep -q '^aarch64-unix/libarm64ecfex.so$' /tmp/wcp-contents.txt
+          grep -q '^aarch64-unix/libwow64fex.so$' /tmp/wcp-contents.txt
 
       - name: Upload artifact
         if: env.SHOULD_BUILD == 'true'
@@ -199,7 +279,7 @@ jobs:
 
             python3 scripts/update-contents-json.py \
               --contents contents.json \
-              --version-name "${VERSION_NAME}" \
+              --version-name "${VERSION_NAME}-unix" \
               --remote-url "${DOWNLOAD_URL}"
 
             if git diff --quiet contents.json; then

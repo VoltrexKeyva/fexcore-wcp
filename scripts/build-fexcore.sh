@@ -42,16 +42,7 @@ build_arch() {
   mkdir -p "$build_dir"
   cd "$build_dir"
 
-  local ccache_args=()
-  if command -v ccache >/dev/null 2>&1; then
-    ccache_args=(
-      -DCMAKE_C_COMPILER_LAUNCHER=ccache
-      -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
-    )
-  fi
-
   cmake -G Ninja -Wno-dev \
-    "${ccache_args[@]}" \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_TOOLCHAIN_FILE="${FEX_SRC}/Data/CMake/toolchain_mingw.cmake" \
     -DMINGW_TRIPLE="${triple}-w64-mingw32" \
