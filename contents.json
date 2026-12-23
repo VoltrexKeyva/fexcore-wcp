@@ -1,6 +1,12 @@
 [
   {
     "type": "FEXCore",
+    "verName": "FEXCore-2612.1-89de35899-unix",
+    "verCode": "0",
+    "remoteUrl": "https://github.com/VoltrexKeyva/fexcore-wcp/releases/download/fex-nightly-2612.1-89de35899/FEXCore-2612.1-89de35899-unix.wcp"
+  },
+  {
+    "type": "FEXCore",
     "verName": "FEXCore-2611-ae495b971",
     "verCode": "0",
     "remoteUrl": "https://github.com/merkezekre2026/fexcore-wcp/releases/download/fex-nightly-2611-ae495b971/FEXCore-2611-ae495b971.wcp"
